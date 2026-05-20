@@ -161,3 +161,8 @@ cython_debug/
 
 .ruff_cache/
 *.zip
+
+# 排除大文件语料库和临时日志
+*.txt
+cs336_basics/data/
+debug_log.txt
