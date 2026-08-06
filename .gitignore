@@ -166,3 +166,21 @@ cython_debug/
 *.txt
 cs336_basics/data/
 debug_log.txt
+AGENTS.md
+
+# Local training artifacts and large generated files
+data_tokens/
+runs/**/checkpoints/
+*.pt
+*.pth
+*.bin
+*.npy
+*.npz
+*.pkl
+*.pickle
+
+# PDF-to-Markdown generated image assets; the handout PDF/Markdown are enough.
+cs336_assignment1_basics_assets/
+
+# Local OS/editor noise
+.DS_Store

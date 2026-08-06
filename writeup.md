@@ -231,32 +231,65 @@ $$y = z + \text{FFN}(\text{RMSNorm}(z))$$
 
 **(a)** 该模型有多少可训练参数？单精度浮点加载需要多少内存？
 
-> **回答**：
+> **中文回答**：该模型共有约 **1,640,452,800** 个可训练参数，约 **1.64B**。若每个参数使用 float32（4 bytes）存储，仅加载模型参数需要约 **6.56 GB**（约 **6.11 GiB**）显存/内存。
+>
+> **English answer**: The model has **1,640,452,800** trainable parameters, about **1.64B** parameters. With float32 parameters (4 bytes each), loading only the model weights requires about **6.56 GB** (about **6.11 GiB**) of memory.
+
+参数量计算公式 / Parameter count formula:
+
+$$
+2Vd + L(4d^2 + 3dd_{ff} + 2d) + d
+$$
+
+其中两项 $Vd$ 分别来自 token embedding 和 LM head；每层有 $Q,K,V,O$ 四个 attention 矩阵、SwiGLU 的三个 FFN 矩阵，以及两个 RMSNorm gain 向量。
 
 **(b)** 列出一次前向传播所有的矩阵乘法，总共需要多少 FLOPs？
 
-> **矩阵乘法列表**：
+> **中文回答**：假设 batch size 为 1，序列长度为 `context_length = n = 1024`，GPT-2 XL 形状模型一次前向传播的矩阵乘法总 FLOPs 约为 **3.517 × 10¹² FLOPs**。
 >
-> **总 FLOPs**：
+> **English answer**: Assuming batch size 1 and sequence length `context_length = n = 1024`, one forward pass of the GPT-2 XL-shaped model requires about **3.517 × 10¹² FLOPs** from matrix multiplications.
+
+矩阵乘法列表 / Matrix multiply list:
+
+| 组件 / Component | FLOPs 公式 / Formula | GPT-2 XL FLOPs |
+|---|---:|---:|
+| Q/K/V projections | $3 \cdot 2nd^2L$ | $7.550 \times 10^{11}$ |
+| Attention scores $QK^\top$ | $2n^2dL$ | $1.611 \times 10^{11}$ |
+| Attention weighted sum $AV$ | $2n^2dL$ | $1.611 \times 10^{11}$ |
+| Attention output projection | $2nd^2L$ | $2.517 \times 10^{11}$ |
+| SwiGLU $W_1,W_3$ | $2 \cdot 2ndd_{ff}L$ | $1.349 \times 10^{12}$ |
+| SwiGLU $W_2$ | $2ndd_{ff}L$ | $6.744 \times 10^{11}$ |
+| LM head | $2ndV$ | $1.647 \times 10^{11}$ |
+| **Total** |  | **$3.517 \times 10^{12}$** |
 
 **(c)** 哪些部分占用 FLOPs 最多？
 
-> **回答**：
+> **中文回答**：在 context length 为 1024 时，**SwiGLU FFN** 占比最高，约 **57.5%**；其次是 attention 的线性投影（Q/K/V/O），约 **28.6%**。真正二次复杂度的 attention 矩阵乘法（$QK^\top$ 和 $AV$）约占 **9.2%**。
+>
+> **English answer**: At context length 1024, the **SwiGLU FFN** dominates, taking about **57.5%** of the FLOPs. The attention linear projections (Q/K/V/O) are next at about **28.6%**, while the quadratic attention matmuls ($QK^\top$ and $AV$) take about **9.2%**.
 
 **(d)** 对 GPT-2 Small/Medium/Large 重复分析，随着模型增大，各部分 FLOPs 比例如何变化？
 
-| 模型 | 参数 | 注意力 FLOPs 比例 | FFN FLOPs 比例 | 其他 |
-|------|------|-------------------|----------------|------|
-| GPT-2 Small (12L, 768d, 12h) | | | | |
-| GPT-2 Medium (24L, 1024d, 16h) | | | | |
-| GPT-2 Large (36L, 1280d, 20h) | | | | |
-| GPT-2 XL (48L, 1600d, 25h) | | | | |
+这里的 $d_{ff}$ 使用 assignment 架构中的近似值：最接近 $\frac{8}{3}d$ 的 64 的倍数。
 
-> **分析**：
+Here $d_{ff}$ follows the assignment architecture: the nearest multiple of 64 to $\frac{8}{3}d$.
+
+| 模型 / Model | $d_{ff}$ | 总 FLOPs / Total FLOPs | QKV/O 投影 / Projections | Attention $QK^\top,AV$ | FFN | LM head |
+|---|---:|---:|---:|---:|---:|---:|
+| GPT-2 Small (12L, 768d, 12h) | 2048 | $2.916 \times 10^{11}$ | 19.9% | 13.3% | 39.8% | 27.1% |
+| GPT-2 Medium (24L, 1024d, 16h) | 2752 | $8.302 \times 10^{11}$ | 24.8% | 12.4% | 50.1% | 12.7% |
+| GPT-2 Large (36L, 1280d, 20h) | 3392 | $1.769 \times 10^{12}$ | 27.3% | 10.9% | 54.3% | 7.4% |
+| GPT-2 XL (48L, 1600d, 25h) | 4288 | $3.517 \times 10^{12}$ | 28.6% | 9.2% | 57.5% | 4.7% |
+
+> **中文分析**：随着模型变大（更大的 $d_{model}$ 和更多层数），FFN 和 attention projection 这类 $O(nd^2)$ 或 $O(ndd_{ff})$ 项占比上升；LM head 的占比下降，因为 vocab size 固定而模型内部计算增长更快。在 context length 固定为 1024 时，二次 attention 项 $O(n^2d)$ 的相对占比也逐渐下降。
+>
+> **English analysis**: As the model grows (larger $d_{model}$ and more layers), the FFN and attention projection terms, which scale like $O(nd^2)$ or $O(ndd_{ff})$, take a larger share. The LM head share decreases because the vocabulary size is fixed while internal model computation grows faster. With context length fixed at 1024, the quadratic attention terms $O(n^2d)$ also become proportionally smaller.
 
 **(e)** 将 GPT-2 XL 的 context length 增加到 16,384，总 FLOPs 如何变化？各组件的相对比例如何变化？
 
-> **回答**：
+> **中文回答**：将 GPT-2 XL 的 context length 从 1,024 增加到 16,384 后，一次前向传播 FLOPs 从约 **3.52 × 10¹²** 增加到约 **1.34 × 10¹⁴**，约为原来的 **38.0 倍**。attention 的 $QK^\top$ 和 $AV$ 项因为按 $n^2$ 增长而成为主导，占比约 **61.7%**；FFN 降到约 **24.2%**，attention projections 约 **12.1%**，LM head 约 **2.0%**。
+>
+> **English answer**: Increasing GPT-2 XL's context length from 1,024 to 16,384 raises one forward pass from about **3.52 × 10¹²** FLOPs to about **1.34 × 10¹⁴** FLOPs, about **38.0×** larger. The $QK^\top$ and $AV$ attention terms dominate because they scale quadratically with sequence length, reaching about **61.7%** of total FLOPs; the FFN falls to about **24.2%**, attention projections to about **12.1%**, and the LM head to about **2.0%**.
 
 ---
 
@@ -277,13 +310,13 @@ $$\ell_i = -\log \text{softmax}(o_i)[x_{i+1}]$$
 
 使用 SGD 以学习率 `1e1`, `1e2`, `1e3` 各训练 10 步，观察 loss 的变化：
 
-> **lr=1e1 结果**：
+> **lr=1e1 结果**：loss 稳定下降，从约 `26.27` 降到约 `3.53`，说明这个学习率可以收敛，但下降速度相对温和。
 >
-> **lr=1e2 结果**：
+> **lr=1e2 结果**：loss 在第一步后几乎不变，随后迅速下降到接近 `0`（约 `2.44e-23`），是这三个学习率里最快收敛的设置。
 >
-> **lr=1e3 结果**：
+> **lr=1e3 结果**：loss 快速发散，从约 `26.27` 增长到约 `2.44e18`，说明学习率过大导致更新严重 overshoot。
 >
-> **总结**：
+> **总结**：在这个 toy example 中，`1e1` 稳定但较慢，`1e2` 收敛最快，`1e3` 发散；学习率过小会训练慢，适中的学习率能快速下降，过大的学习率会让 loss 爆炸。
 
 ---
 
@@ -300,29 +333,82 @@ $$\ell_i = -\log \text{softmax}(o_i)[x_{i+1}]$$
 
 **(a)** 运行 AdamW 需要多少峰值内存？（分解为参数、激活、梯度、优化器状态）
 
-> **参数内存**：
+令 batch size 为 $B$，context length 为 $n$，层数为 $L$，hidden size 为 $d$，head 数为 $h$，vocab size 为 $V$，并按题目假设 $d_{ff}=\frac{8}{3}d$。
+
+参数量为：
+
+$$
+P = 2Vd + L(4d^2 + 3dd_{ff} + 2d) + d
+  = 2Vd + L(12d^2 + 2d) + d.
+$$
+
+其中 $2Vd$ 来自 token embedding 和 LM head；每层的 $4d^2$ 来自 Q/K/V/O projection，$3dd_{ff}$ 来自 SwiGLU 的三个矩阵，$2d$ 来自两个 RMSNorm。
+
+> **参数内存**：$4P$ bytes。
 >
 > **激活内存**：
 >
-> **梯度内存**：
+> $$
+> 4B\left[L\left(8nd + 4nd_{ff} + 2hn^2\right) + nd + 2nV\right]\text{ bytes}
+> $$
 >
-> **优化器状态**：
+> 代入 $d_{ff}=\frac{8}{3}d$：
+>
+> $$
+> 4B\left[L\left(\frac{56}{3}nd + 2hn^2\right) + nd + 2nV\right]\text{ bytes}.
+> $$
+>
+> **梯度内存**：$4P$ bytes。
+>
+> **优化器状态**：AdamW 为每个参数保存一阶矩 $m$ 和二阶矩 $v$，因此为 $8P$ bytes。
 >
 > **总计**：
+>
+> $$
+> 16P + 4B\left[L\left(\frac{56}{3}nd + 2hn^2\right) + nd + 2nV\right]\text{ bytes}.
+> $$
 
 **(b)** 对 GPT-2 XL 实例化答案，得到仅关于 `batch_size` 的表达式，最大 batch size 是多少（80GB 内存限制）？
 
-> **表达式**：`a · batch_size + b = `
+对 GPT-2 XL：$V=50257, n=1024, L=48, d=1600, h=25$，按本题假设 $d_{ff}=\frac{8}{3}d$。
+
+> **表达式**：
 >
-> **最大 batch_size**：
+> $$
+> \text{memory}(B) \approx 16.36\text{ GB}\cdot B + 26.17\text{ GB}.
+> $$
+>
+> **最大 batch_size**：在 80GB 限制下，最大整数 batch size 为 **3**。
 
 **(c)** 运行一步 AdamW 需要多少 FLOPs？
 
-> **回答**：
+> **回答**：AdamW 每个参数大约需要 **14 FLOPs**，因此总 FLOPs 约为
+>
+> $$
+> 14P.
+> $$
+>
+> 简要分解：weight decay 约 2 FLOPs；更新一阶矩 $m$ 约 3 FLOPs；更新二阶矩 $v$ 约 4 FLOPs；最终参数更新（含 $\sqrt{v}$、加 $\epsilon$、除法、乘学习率、减法）约 5 FLOPs。对 GPT-2 XL，$P\approx1.636\times10^9$，AdamW 单步约为 $2.29\times10^{10}$ FLOPs，远小于模型 forward/backward 的计算量。
 
 **(d)** 在单张 H100（495 TeaFLOP/s，50% MFU）上训练 GPT-2 XL 400K 步（batch_size=1024）需要多少小时？
 
-> **回答**：
+> **回答**：GPT-2 XL 单样本 forward 约为 $3.51\times10^{12}$ FLOPs；一次训练 step 近似为 forward + backward，其中 backward 按题目假设为 $2\times$ forward，因此每 step 约为
+>
+> $$
+> 3 \times 1024 \times 3.51\times10^{12}
+> \approx 1.08\times10^{16}\text{ FLOPs}.
+> $$
+>
+> H100 在 50% MFU 下有效吞吐为 $0.5\times495=247.5$ TFLOP/s。训练 400K steps 需要约
+>
+> $$
+> \frac{400000 \times 1.08\times10^{16}}{247.5\times10^{12}}
+> \approx 1.74\times10^7\text{ seconds}
+> \approx 4836\text{ hours}
+> \approx 202\text{ days}.
+> $$
+>
+> AdamW optimizer 本身的 FLOPs 相比 forward/backward 很小，对总训练时间影响可以忽略。
 
 ---
 
@@ -397,6 +483,34 @@ $$\ell_i = -\log \text{softmax}(o_i)[x_{i+1}]$$
 
 **任务**：创建实验追踪基础设施，记录所有实验的 loss 曲线（关于梯度步数和 wall-clock 时间）。
 
+**中文作答**：
+
+我实现了基于本地文件的实验追踪基础设施。训练入口是 `train_lm.py`。每次运行会创建一个 run 目录，默认路径为 `runs/<run_name>/`，其中保存：
+
+- `config.json`：本次实验的模型、优化器、数据路径、随机种子、设备等配置。
+- `metrics.csv`：按训练步数记录 train/validation loss、learning rate 和 wall-clock seconds。
+- `checkpoints/`：周期性保存的模型与优化器 checkpoint，可用于恢复训练。
+
+这个设计满足 7.1 的要求：loss 曲线可以同时以 gradient step 和 wall-clock time 为横轴绘制；实验配置和输出文件也能一一对应，方便后续学习率扫描、batch size 实验和 ablation 复现。
+
+实验日志文档见 `experiment_log.md`。后续 Section 7 的每个实验都会在该文档中记录 run name、命令、关键变量、metrics 文件、最终验证 loss 和结论。
+
+**English answer**:
+
+I implemented local experiment tracking in `train_lm.py`. Each training run creates a run directory, by default `runs/<run_name>/`, containing:
+
+- `config.json`: model, optimizer, dataset, seed, and device configuration.
+- `metrics.csv`: train/validation loss, learning rate, gradient step, and wall-clock seconds.
+- `checkpoints/`: periodic model and optimizer checkpoints for resuming training.
+
+This satisfies the Section 7.1 requirement because every loss curve can be plotted against both gradient steps and wall-clock time, while the corresponding configuration and checkpoints are kept with the run. The experiment log document is `experiment_log.md`, which will track all later Section 7 experiments.
+
+Example command:
+
+```bash
+BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
+```
+
 ---
 
 ### 📝 Problem `learning_rate` — 调优学习率（3 分）
@@ -405,11 +519,46 @@ $$\ell_i = -\log \text{softmax}(o_i)[x_{i+1}]$$
 
 > **搜索策略**：
 >
+> 使用低资源设置在 M3 Apple Silicon 上训练 TinyStories：`batch_size=32`，`context_length=256`，`num_steps=5000`，总 token 数约为 $32 \times 5000 \times 256 = 40,960,000$。固定模型结构为 `vocab_size=10000, d_model=512, d_ff=1344, num_layers=4, num_heads=16, rope_theta=10000`。训练设备使用 `mps`，并启用 `torch.compile(..., backend="aot_eager")`。不设置 `torch.set_float32_matmul_precision("high")`，因为该选项不适合 MPS。
+>
+> 调参前先遵循 7.2.3 的调试建议：对一个固定 minibatch 做 overfit 测试，检查关键 activation shape、activation norm、parameter norm 和 gradient norm。如果实现正确，固定 batch 的训练 loss 应该稳定下降。该步骤通过后，再进入学习率扫描。
+>
+> 调参流程分三阶段：先做单 minibatch overfit；再用 1000-step short sweep 扫描学习率 `1e-4, 3e-4, 1e-3, 3e-3, 1e-2`，根据验证 loss 和是否发散选出候选；最后用最佳学习率跑 5000-step 正式低资源训练。
+>
+> 实验命令见 `scripts/run_tinystories_7_2.sh`：
+>
+> ```bash
+> ./scripts/run_tinystories_7_2.sh tokenize
+> ./scripts/run_tinystories_7_2.sh overfit
+> ./scripts/run_tinystories_7_2.sh lr-sweep
+> BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
+> ```
+>
+> 每个 run 的配置、loss 曲线和 checkpoint 会保存到 `runs/<run_name>/`。
+>
 > **学习率扫描结果**（附学习曲线）：
+>
+> | learning rate | run | final validation loss | observation |
+> | --- | --- | --- | --- |
+> | `1e-4` | `runs/tinystories_m3_lr_1e-4_1000steps/metrics.csv` | `3.054` | Stable but too slow |
+> | `3e-4` | `runs/tinystories_m3_lr_3e-4_1000steps/metrics.csv` | `2.581` | Stable, slower than larger learning rates |
+> | `1e-3` | `runs/tinystories_m3_lr_1e-3_1000steps/metrics.csv` | `2.192` | Stable and strong |
+> | `3e-3` | `runs/tinystories_m3_lr_3e-3_1000steps/metrics.csv` | `2.141` | Best short-sweep result |
+> | `1e-2` | `runs/tinystories_m3_lr_1e-2_1000steps/metrics.csv` | `2.776` | Stable but worse; likely above the useful range |
+> | `1e-1` | `runs/tinystories_m3_lr_1e-1_edge_200steps/metrics.csv` | `4.873` | Edge check with shorter warmup; unstable early and much worse |
+> | `1e0` | `runs/tinystories_m3_lr_1e0_edge_100steps/metrics.csv` | `38.648` | Far beyond stability; loss explodes to hundreds |
+>
+> Based on the 1000-step sweep, I selected `3e-3` as the best learning rate and trained the low-resource TinyStories run for 5000 steps. The final run `runs/tinystories_m3_final_lr_3e-3/metrics.csv` reached train loss `1.765`, validation loss `1.858`, and perplexity `exp(1.858) ≈ 6.41` in about `31.9` minutes on M3/MPS.
 
 **(b)** 分析学习率发散点与最佳学习率的关系（"edge of stability"）。
 
 > **分析**：
+>
+> 在原始 1000-step sweep 中，`3e-3` 是最佳学习率，`1e-2` 仍然没有 NaN，但 validation loss 从 `2.141` 退化到 `2.776`，说明它已经超过了有用的学习率范围。为了观察稳定边界，我额外短跑了两个更大的学习率，并把 warmup 缩短到 20 或 10 steps，避免短实验还没到达目标学习率。
+>
+> `lr=1e-1` 在早期明显不稳定：step 20 的 validation loss 达到 `15.876`，虽然后续随着 cosine decay 降低学习率而恢复到 `4.873`，但仍远差于正常 sweep。`lr=1e0` 则越过稳定边界很多：validation loss 在 step 40 达到 `426.974`，最终仍有 `38.648`，属于实际意义上的发散训练。
+>
+> 因此，这组实验支持 “edge of stability” 的经验规律：最好的学习率通常接近但低于不稳定边界。对当前 M3/TinyStories 设置，`3e-3` 位于稳定且有效的区域；`1e-2` 已经偏高但还未完全崩溃；`1e-1` 进入明显不稳定区；`1e0` 则严重发散。
 
 ---
 
@@ -419,7 +568,21 @@ $$\ell_i = -\log \text{softmax}(o_i)[x_{i+1}]$$
 
 > **结果**（附学习曲线）：
 >
+> 这组实验固定 `context_length=256`、训练 `1000` steps，并使用 `lr=3e-4`。注意：这是一次 batch size 趋势实验，不是最终最佳学习率 `3e-3` 下的完整重训。
+>
+> | batch size | run | final validation loss | tokens / step | elapsed | tokens/sec | observation |
+> | --- | --- | --- | --- | --- | --- | --- |
+> | `1` | `runs/tinystories_m3_bs_1_1000steps/metrics.csv` | `3.555` | 256 | `21.0s` | `12.2k` | Fast per step, but very few tokens and worst validation loss |
+> | `8` | `runs/tinystories_m3_bs_8_1000steps/metrics.csv` | `3.004` | 2048 | `80.0s` | `25.6k` | Best throughput in this sweep, but still undertrained |
+> | `32` | `runs/tinystories_m3_bs_32_1000steps/metrics.csv` | `2.581` | 8192 | `417.8s` | `19.6k` | Low-resource default; balanced but slower than bs=8 by throughput |
+> | `64` | `runs/tinystories_m3_bs_64_1000steps/metrics.csv` | `2.439` | 16384 | `838.5s` | `19.5k` | Better validation loss because it processes more tokens |
+> | `128` | `runs/tinystories_m3_bs_128_1000steps/metrics.csv` | `2.332` | 32768 | `1724.9s` | `19.0k` | Best validation loss in this fixed-step sweep, but most expensive |
+>
 > **讨论**：
+>
+> 在固定 step 数下，batch size 越大，每一步看到的 token 越多，所以 validation loss 更低并不奇怪：`batch_size=128` 实际处理了 `32.8M` tokens，而 `batch_size=1` 只处理了 `0.256M` tokens。因此，loss-vs-step 会偏向大 batch；更公平的比较还应看 loss-vs-wall-clock-time 或 loss-vs-total-tokens。
+>
+> 这次 M3/MPS 结果显示，`batch_size=8` 的 tokens/sec 最高，说明非常大的 batch 不一定带来更高吞吐；从 `32` 到 `128`，每步耗时几乎随 batch size 线性增长。另一方面，大 batch 的梯度噪声更小、每 step 训练信号更充分，所以 fixed-step validation loss 更好。实际训练中我选择 `batch_size=32` 作为低资源折中：它符合课程建议的 `32 × 5000 × 256 ≈ 40M` tokens 设置，显存压力适中，总训练时间也可接受。
 
 ---
 
@@ -429,9 +592,38 @@ $$\ell_i = -\log \text{softmax}(o_i)[x_{i+1}]$$
 
 > **生成文本**：
 >
+> 使用 `generate_text.py` 从最佳 TinyStories checkpoint 生成：
+>
+> ```bash
+> uv run python generate_text.py \
+>   --checkpoint runs/tinystories_m3_final_lr_3e-3/checkpoints/final.pt \
+>   --config runs/tinystories_m3_final_lr_3e-3/config.json \
+>   --vocab cs336_basics/tinyStory_trained_tokenizers/vocab.json \
+>   --merges cs336_basics/tinyStory_trained_tokenizers/merges.json \
+>   --prompt "Once upon a time" \
+>   --max-new-tokens 256 \
+>   --temperature 0.8 \
+>   --top-p 0.95
+> ```
+>
+> 生成结果：
+>
+> ```text
+> Once upon a time, there was a little girl named Lily. She had a special toy bear that she loved very much. One day, she wanted to have a big party for her birthday. Lily's birthday was full of presents, she was so happy.
+> Lily's friends saw her and wanted to join them. They all took out a toy from her friend, a little bird named Tom. Tom was a shy boy who lived in a little cage. Lily and Tom decided to have a race to see who could fly the highest.
+> The next day, Lily and Tom went to the park. They saw a big tree with lots of colors. The whole house was filled with blue birds. Lily and Tom laughed and clapped. They had so much fun together.
+> <|endoftext|>
+> ```
+>
 > **流畅度评价**：
 >
+> 该输出整体符合 TinyStories 的儿童故事风格：句子基本通顺，有主角 Lily、玩具、朋友、公园等简单情节，并能生成 `<|endoftext|>` 自然结束。缺点是局部语义仍有跳跃，例如 toy bear、bird named Tom、shy boy in a cage、fly race 之间的关系不完全一致，说明 40M-token 低资源训练已经学到基本语言和风格，但还没有完全稳定的长程叙事一致性。
+>
 > **影响输出质量的因素**（至少两点）：
+>
+> 1. 训练质量：validation loss 越低，模型通常越能生成连贯故事；训练 token 数、学习率、batch size 和模型容量都会影响 loss。
+> 2. 解码参数：temperature 越高越随机，可能更有变化但更容易胡言乱语；top-p 越低越保守，可能更稳定但更重复。
+> 3. Prompt：更贴近 TinyStories 风格的 prompt 通常能引导模型生成更合理的儿童故事。
 
 ---
 

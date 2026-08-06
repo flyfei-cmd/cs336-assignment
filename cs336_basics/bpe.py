@@ -1,5 +1,13 @@
+from __future__ import annotations
 import regex as re 
+import os
+from collections.abc import Iterable, Iterator
+from typing import BinaryIO
+from concurrent.futures import ProcessPoolExecutor
 from collections import defaultdict, Counter
+
+
+
 
 def init_vocab(special_tokens: list[str]) -> tuple[dict[int, bytes], dict[bytes, int]]:
     """
@@ -46,34 +54,104 @@ def pre_tokenize(text: str) -> dict[tuple[bytes,...], int]:
     for token in tokens:
         token_count_dic[tuple(bytes([b]) for b in token.group().encode('utf-8'))] += 1
     return token_count_dic
+
+def find_chunk_boundaries(
+    file: BinaryIO,
+    desired_num_chunks: int,
+    split_special_token: bytes,
+) -> list[int]:
+    """
+    将文件划分为可独立进行分词统计的块，确保边界落在特殊 token 处。
+    如果边界重叠，返回的块数可能少于期望值。
+    """
+    assert isinstance(split_special_token, bytes), "Must represent special token as a bytestring"
+
+    # 获取文件的总字节大小
+    file.seek(0, os.SEEK_END)
+    file_size = file.tell()
+    file.seek(0)
+
+    chunk_size = file_size // desired_num_chunks
+
+    # 在文件字节空间内均匀生成分块初始边界
+    chunk_boundaries = [i * chunk_size for i in range(desired_num_chunks + 1)]
+    chunk_boundaries[-1] = file_size
+
+    mini_chunk_size = 4096  # 每次向前读取 4KB
+
+    for bi in range(1, len(chunk_boundaries) - 1):
+        initial_position = chunk_boundaries[bi]
+        file.seek(initial_position)  # 移动到估计边界
+        while True:
+            mini_chunk = file.read(mini_chunk_size)
+
+            # 如果读到文件末尾，该边界直接对齐到文件结尾
+            if mini_chunk == b"":
+                chunk_boundaries[bi] = file_size
+                break
+
+            # 寻找特殊 token
+            found_at = mini_chunk.find(split_special_token)
+            if found_at != -1:
+                chunk_boundaries[bi] = initial_position + found_at
+                break
+            initial_position += mini_chunk_size
+
+    # 去重并排序，确保边界单调递增且不重复
+    return sorted(set(chunk_boundaries))
+
+def pre_tokenize_chunk_file(
+    text_path: str,
+    start: int,
+    end: int,
+    special_tokens: list[str],
+) -> dict[tuple[bytes, ...], int]:
+    """
+    子进程执行的任务：打开文件，seek 到指定字节偏移量，读取数据并进行预分词统计。
+    """
+    pattens = "|".join([re.escape(token) for token in special_tokens])
     
-def parse_docs(text_path: str, special_tokens: list[str]) -> dict[tuple[bytes,...], int]:
-    """
-    读取文本文件，在特殊 token 处分割后，对每段文本进行预分词，
-    汇总统计所有 pre-token 的频率。
-
-    在预分词之前，先按特殊 token 对文本进行分割，确保不会有合并跨越特殊 token 边界。
-
-    Args:
-        text_path: 训练语料文件路径
-        special_tokens: 特殊 token 列表，用于分割文本（如 ["<|endoftext|>"]）
-
-    Returns:
-        Counter，key 为 tuple[bytes, ...]（pre-token 的 UTF-8 字节元组），
-        value 为该 pre-token 在整个语料中的总出现次数
-    """
-    with open(text_path, 'r', encoding='utf-8') as f:
-        text = f.read()
+    with open(text_path, 'rb') as f:
+        f.seek(start)
+        chunk_bytes = f.read(end - start)
+        chunk_text = chunk_bytes.decode('utf-8', errors='ignore')
+        
+    texts = re.split(pattens, chunk_text)
     
     token_count_counter = Counter()
-
-    # split the text with special token 
-    pattens = "|".join([re.escape(token) for token in special_tokens])
-    texts = re.split(pattens, text)
     for text in texts:
         token_count_counter.update(pre_tokenize(text))
+        
+    return dict(token_count_counter)
 
-    return token_count_counter
+def parse_docs(text_path: str, special_tokens: list[str]) -> dict[tuple[bytes,...], int]:
+    """
+    使用文件指针寻址和多进程，高吞吐、低内存开销地对文本进行预分词统计。
+    在预分词前按特殊 token 分割，确保没有合并跨越特殊 token 边界。
+    """
+    num_cores = os.cpu_count() or 4
+    # 划分成核心数 * 4 个块，以保障良好的任务动态分配和负载均衡
+    desired_num_chunks = num_cores * 4
+    
+    # 取得作为切分边界的二进制特殊 token，通常使用第一个特殊 token (如 b"<|endoftext|>")
+    split_special_token = special_tokens[0].encode("utf-8") if special_tokens else b"<|endoftext|>"
+    
+    with open(text_path, 'rb') as f:
+        boundaries = find_chunk_boundaries(f, desired_num_chunks, split_special_token)
+        
+    tasks = [(boundaries[i], boundaries[i+1]) for i in range(len(boundaries) - 1)]
+    
+    globalCounter = Counter()
+    with ProcessPoolExecutor(max_workers=num_cores) as executor:
+        futures = [
+            executor.submit(pre_tokenize_chunk_file, str(text_path), start, end, special_tokens)
+            for start, end in tasks
+        ]
+        
+        for future in futures:
+            globalCounter.update(future.result())
+            
+    return dict(globalCounter)
 
 def count_pair(token_count_counter: dict[tuple[bytes,...], int]) -> tuple[dict[tuple[bytes, bytes], int], dict[tuple[bytes, bytes], set[tuple[bytes,...]]]]:
     """
@@ -178,8 +256,9 @@ def train_bpe(input_path: str, vocab_size: int, special_tokens: list[str]) -> tu
         # 找到频率最高的 pair
         if not pairs_frequency:
             break
-        top5 = sorted(pairs_frequency.items(), key=lambda x: (x[1], x[0]), reverse=True)[:5]
-        print(f"Round {len(merges) + 1} top pairs: {top5}")
+        #top5 = sorted(pairs_frequency.items(), key=lambda x: (x[1], x[0]), reverse=True)[:5]
+        #print(f"Round {len(merges) + 1} top pairs: {top5}")
+
         max_pair = max(pairs_frequency, key=lambda p: (pairs_frequency[p], p))
         
         # 如果这个 pair 频率为 0（或已被减到 0），跳过
@@ -200,3 +279,127 @@ def train_bpe(input_path: str, vocab_size: int, special_tokens: list[str]) -> tu
 
     
     return vocab, merges
+
+
+class Tokenizer:
+    def __init__(
+        self,
+        vocab: dict[int, bytes],
+        merges: list[tuple[bytes, bytes]],
+        special_tokens: list[str] | None = None,
+    ):
+        self.vocab = dict(vocab)
+        self.reverse_vocab = {v: k for k, v in self.vocab.items()}
+        self.merges = list(merges)
+        self.merge_ranks = {pair: rank for rank, pair in enumerate(self.merges)}
+        self.special_tokens = list(special_tokens) if special_tokens else []
+        self.encode_cache: dict[bytes, tuple[int, ...]] = {}
+        self.pretoken_pattern = re.compile(
+            r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
+        )
+        
+        # 如果特殊 token 不在词表中，将其追加到词表末尾
+        for token in self.special_tokens:
+            token_bytes = token.encode("utf-8")
+            if token_bytes not in self.reverse_vocab:
+                new_id = len(self.vocab)
+                while new_id in self.vocab:
+                    new_id += 1
+                self.vocab[new_id] = token_bytes
+                self.reverse_vocab[token_bytes] = new_id
+
+        # 编译用于分割特殊 token 的正则（按长度降序排序以保证最长匹配优先）
+        if self.special_tokens:
+            sorted_special = sorted(self.special_tokens, key=len, reverse=True)
+            self.special_pattern = re.compile(
+                "(" + "|".join(re.escape(t) for t in sorted_special) + ")"
+            )
+        else:
+            self.special_pattern = None
+
+    @classmethod
+    def from_files(
+        cls,
+        vocab_filepath: str,
+        merges_filepath: str,
+        special_tokens: list[str] | None = None,
+    ) -> Tokenizer:
+        import json
+        with open(vocab_filepath, encoding="utf-8") as f:
+            raw_vocab = json.load(f)
+        vocab = {int(k): v.encode("latin-1") for k, v in raw_vocab.items()}
+        
+        with open(merges_filepath, encoding="utf-8") as f:
+            raw_merges = json.load(f)
+        merges = [(m[0].encode("latin-1"), m[1].encode("latin-1")) for m in raw_merges]
+        
+        return cls(vocab, merges, special_tokens)
+
+    def _encode_pretoken_bytes(self, pretoken_bytes: bytes) -> tuple[int, ...]:
+        cached = self.encode_cache.get(pretoken_bytes)
+        if cached is not None:
+            return cached
+
+        word = tuple(bytes([b]) for b in pretoken_bytes)
+
+        while len(word) > 1:
+            pairs = zip(word, word[1:])
+            best_pair = min(
+                pairs,
+                key=lambda pair: self.merge_ranks.get(pair, float("inf")),
+            )
+            if best_pair not in self.merge_ranks:
+                break
+
+            new_word = []
+            i = 0
+            while i < len(word):
+                if i < len(word) - 1 and (word[i], word[i + 1]) == best_pair:
+                    new_word.append(word[i] + word[i + 1])
+                    i += 2
+                else:
+                    new_word.append(word[i])
+                    i += 1
+            word = tuple(new_word)
+
+        token_ids = tuple(self.reverse_vocab[token_bytes] for token_bytes in word)
+        self.encode_cache[pretoken_bytes] = token_ids
+        return token_ids
+
+    def encode(self, text: str) -> list[int]:
+        if not text:
+            return []
+            
+        token_ids = []
+        
+        # 按特殊 token 分割文本
+        if self.special_pattern:
+            parts = self.special_pattern.split(text)
+        else:
+            parts = [text]
+            
+        for part in parts:
+            if not part:
+                continue
+            if part in self.special_tokens:
+                token_ids.append(self.reverse_vocab[part.encode("utf-8")])
+            else:
+                # 对非特殊 token 文本段进行正则预分词
+                tokens = self.pretoken_pattern.finditer(part)
+                for token in tokens:
+                    token_ids.extend(self._encode_pretoken_bytes(token.group().encode("utf-8")))
+                        
+        return token_ids
+
+    def encode_iterable(self, iterable: Iterable[str]) -> Iterator[int]:
+        # 逐行/逐段处理输入，保证 constant 内存占用
+        for text in iterable:
+            yield from self.encode(text)
+
+    def decode(self, ids: list[int]) -> str:
+        byte_list = []
+        for token_id in ids:
+            if token_id in self.vocab:
+                byte_list.append(self.vocab[token_id])
+        full_bytes = b"".join(byte_list)
+        return full_bytes.decode("utf-8", errors="replace")
