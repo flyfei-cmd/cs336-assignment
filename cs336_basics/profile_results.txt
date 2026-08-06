@@ -1,0 +1,38 @@
+         376793937 function calls (376793404 primitive calls) in 116.963 seconds
+
+   Ordered by: cumulative time
+   List reduced from 435 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.202    0.202  116.963  116.963 /Users/lipengfei/Workspace/stanford-cs336/2026/assignment1-basics/cs336_basics/bpe.py:241(train_bpe)
+      223    0.005    0.000   64.440    0.289 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/multiprocessing/connection.py:1134(wait)
+     9753   28.578    0.003   62.562    0.006 {built-in method builtins.max}
+       79    0.003    0.000   40.732    0.516 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/concurrent/futures/process.py:405(wait_result_broken_or_wakeup)
+369218707   33.984    0.000   33.984    0.000 /Users/lipengfei/Workspace/stanford-cs336/2026/assignment1-basics/cs336_basics/bpe.py:258(<lambda>)
+        1    0.001    0.001   33.378   33.378 /Users/lipengfei/Workspace/stanford-cs336/2026/assignment1-basics/cs336_basics/bpe.py:123(parse_docs)
+        1    0.000    0.000   33.365   33.365 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/concurrent/futures/_base.py:646(__exit__)
+        1    0.000    0.000   33.363   33.363 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/concurrent/futures/process.py:837(shutdown)
+      2/1    0.000    0.000   33.362   33.362 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/threading.py:1056(join)
+      2/1    0.000    0.000   33.362   33.362 {method 'join' of '_thread._ThreadHandle' objects}
+      2/1    0.000    0.000   33.362   33.362 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/threading.py:998(_bootstrap)
+      2/1    0.000    0.000   33.362   33.362 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/threading.py:1025(_bootstrap_inner)
+        1    0.000    0.000   33.362   33.362 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/concurrent/futures/process.py:330(run)
+        1    0.000    0.000   33.362   33.362 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/concurrent/futures/process.py:549(join_executor_internals)
+        1    0.000    0.000   33.362   33.362 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/concurrent/futures/process.py:553(_join_executor_internals)
+        1    0.000    0.000   33.297   33.297 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/multiprocessing/queues.py:145(join_thread)
+      223    0.006    0.000   31.849    0.143 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/selectors.py:385(select)
+      223   31.735    0.142   31.757    0.142 {method 'poll' of 'select.poll' objects}
+       23    0.000    0.000   25.404    1.105 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/multiprocessing/util.py:197(__call__)
+     9743   13.494    0.001   20.278    0.002 /Users/lipengfei/Workspace/stanford-cs336/2026/assignment1-basics/cs336_basics/bpe.py:179(merge_pair)
+  2318107    2.622    0.000    2.622    0.000 {method 'get' of 'dict' objects}
+  1456986    2.261    0.000    2.261    0.000 {method 'add' of 'set' objects}
+  1351526    1.694    0.000    1.694    0.000 {method 'remove' of 'set' objects}
+       65    0.450    0.007    0.711    0.011 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/collections/__init__.py:673(update)
+       64    0.061    0.001    0.680    0.011 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/multiprocessing/connection.py:246(recv)
+       64    0.530    0.008    0.530    0.008 {built-in method _pickle.loads}
+        1    0.360    0.360    0.518    0.518 /Users/lipengfei/Workspace/stanford-cs336/2026/assignment1-basics/cs336_basics/bpe.py:152(count_pair)
+  2074622    0.437    0.000    0.437    0.000 {built-in method builtins.len}
+        1    0.000    0.000    0.422    0.422 /Users/lipengfei/.local/share/uv/python/cpython-3.13.1-macos-aarch64-none/lib/python3.13/multiprocessing/queues.py:212(_finalize_join)
+   290958    0.166    0.000    0.166    0.000 {method 'append' of 'list' objects}
+
+

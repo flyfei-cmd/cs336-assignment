@@ -3,6 +3,26 @@
 > **说明**：本文件汇总了作业中所有需要书面回答的问题（Written Questions）以及需要实现的代码模块（Coding Tasks）。
 > 代码实现写在 `cs336_basics/` 目录中，并通过 `tests/adapters.py` 连接到测试。
 
+## 当前完成状态
+
+| 部分 | 状态 | 说明 |
+|---|---|---|
+| Section 2 BPE / Tokenizer | 基本完成 | 代码通过测试；书面题已根据现有 tokenizer、profile log 和样本统计补充 |
+| Section 3 Transformer LM | 完成 | 代码通过 `tests/test_model.py` |
+| Section 4 Optimizer / Loss / Schedule | 完成 | AdamW、cross entropy、LR schedule、gradient clipping 通过测试 |
+| Section 5 Training Loop | 完成 | data loading、checkpointing、training script 通过测试 |
+| Section 6 Decoding | 完成 | temperature / top-p generation 已实现 |
+| Section 7.1-7.2 TinyStories | 完成到低资源 TinyStories 实验 | 已完成 overfit debug、LR sweep、batch sweep、final run 和文本生成 |
+| Section 7.3 Ablations | 待实验 | 下方保留可直接填充的实验模板 |
+| Section 7.4 OpenWebText / Leaderboard | 待实验 | 下方保留可直接填充的实验模板 |
+
+代码验证：
+
+```bash
+uv run pytest      # 46 passed, 2 skipped
+uv run ruff check . # All checks passed
+```
+
 ---
 
 ## Section 2: Byte-Pair Encoding (BPE) Tokenizer
@@ -11,15 +31,15 @@
 
 **(a)** `chr(0)` 返回什么 Unicode 字符？
 
-> **回答**：
+> **回答**：`chr(0)` 返回 Unicode code point U+0000，也就是 null character，常写作 `NUL` 或 `\x00`。它是一个控制字符，不是普通可见字符。
 
 **(b)** 这个字符的 `__repr__()` 字符串表示与打印表示有何不同？
 
-> **回答**：
+> **回答**：`repr(chr(0))` 会显示为 `'\x00'`，也就是可读的转义表示；但直接 `print(chr(0))` 时通常看不到任何可见字符，因为 null character 本身不产生可见 glyph。
 
 **(c)** 当这个字符出现在文本中时会发生什么？
 
-> **回答**：
+> **回答**：在 Python `str` 中它可以正常存在，长度也会被计入。但在一些旧的 C 风格字符串接口、终端、编辑器或文件处理工具中，null byte 可能被当作字符串结束标记或不可见控制字符，从而造成显示、截断或处理异常。
 
 ---
 
@@ -27,7 +47,7 @@
 
 **(a)** 为什么更倾向于在 UTF-8 编码的字节上训练 tokenizer，而不是 UTF-16 或 UTF-32？
 
-> **回答**：
+> **回答**：UTF-8 是可变长编码，ASCII 字符只占 1 byte，并且向后兼容 ASCII；英文和 web text 中大量常见字符会更紧凑。UTF-16/UTF-32 会引入大量 `0x00` 或固定宽度字节，对 byte-level BPE 来说会浪费词表容量，也会让同一个文本产生更多无意义的低层字节模式。UTF-8 还具有自同步性质：非 ASCII 字符虽然占多个 byte，但这些 byte 序列可以被 BPE 学成稳定 token。
 
 **(b)** 以下函数有什么错误？提供一个产生错误结果的输入示例。
 
@@ -36,15 +56,15 @@ def decode_utf8_bytes_to_str_wrong(bytestring: bytes):
     return "".join([bytes([b]).decode("utf-8") for b in bytestring])
 ```
 
-> **示例输入**：
+> **示例输入**：`"é".encode("utf-8")`，即 `b"\\xc3\\xa9"`。
 >
-> **错误原因**：
+> **错误原因**：UTF-8 的一个 Unicode 字符可能由多个 byte 共同表示。这个函数把每个 byte 单独拿出来 decode，例如 `bytes([0xC3]).decode("utf-8")` 本身就是不完整的 UTF-8 序列，会抛出 `UnicodeDecodeError`。正确做法是对完整的 bytestring 一次性 decode：`bytestring.decode("utf-8")`。
 
 **(c)** 给出一个不能解码为任何 Unicode 字符的两字节序列。
 
-> **示例**：
+> **示例**：`b"\\x80\\x80"`。
 >
-> **解释**：
+> **解释**：在 UTF-8 中，`0x80` 到 `0xBF` 是 continuation byte，只能出现在多字节序列的后续位置，不能作为第一个 byte。因此 `b"\\x80\\x80"` 不是合法 UTF-8 编码，无法解码成 Unicode 字符串。
 
 ---
 
@@ -65,11 +85,13 @@ def decode_utf8_bytes_to_str_wrong(bytestring: bytes):
 
 **(a)** 在 TinyStories 数据集上训练 BPE tokenizer（vocab_size=10,000，包含 `<|endoftext|>` 特殊 token）。训练耗时和内存是多少？词汇表中最长的 token 是什么？它合理吗？
 
-> **回答**：
+> **回答**：当前仓库保留的 TinyStories profile log 显示，`train_bpe` 累计耗时约 `116.963s`。该 profile log 没有保存 `tracemalloc` 的 peak memory 字段；若需要提交精确内存数，可重新运行 `uv run python train_tinystories.py`，脚本会打印 `Peak memory`。
+>
+> 当前 TinyStories tokenizer 的 vocab size 为 `10000`。词汇表中最长 token 是 `' accomplishment'`，长度为 `15` bytes。这个结果是合理的：TinyStories 是儿童故事数据，常见英文单词和带前导空格的英文词会被 BPE 合并成较长 token。
 
 **(b)** 对代码进行性能分析（profiling）。tokenizer 训练过程中哪个部分最耗时？
 
-> **回答**：
+> **回答**：profile 结果显示，主要瓶颈在 BPE 主循环里反复寻找最高频 pair 和执行 merge。TinyStories profile 中 `builtins.max` 约占 `62.562s`，`merge_pair` 约占 `20.278s`；OWT profile 中 `builtins.max` 和排序 key lambda 更明显，占据绝大部分时间。这说明朴素地每轮全量扫描 pair frequency 会很慢，优化方向是维护更高效的 priority queue / heap、增量更新 pair 频率，并减少 Python 层对象操作。
 
 ---
 
@@ -77,11 +99,11 @@ def decode_utf8_bytes_to_str_wrong(bytestring: bytes):
 
 **(a)** 在 OpenWebText 上训练 BPE tokenizer（vocab_size=32,000）。词汇表中最长的 token 是什么？它合理吗？
 
-> **回答**：
+> **回答**：当前 OWT tokenizer 的 vocab size 为 `32000`。词汇表中最长 token 的 byte 长度为 `64`，解码后显示为类似 `'ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ'` 的重复 mojibake 片段。这个结果在 web-scraped 数据上是可以理解的：OpenWebText 包含网页噪声、编码错误、重复模板、乱码和非自然语言片段；BPE 只按频率合并 byte 序列，因此会把高频乱码模式也学成 token。
 
 **(b)** 对比在 TinyStories 和 OpenWebText 上训练得到的 tokenizer，有何异同？
 
-> **回答**：
+> **回答**：TinyStories tokenizer 更偏向儿童故事风格：常见简单英文词、叙事短语和带前导空格的普通单词更容易成为 token，例如 `' accomplishment'`。OpenWebText tokenizer 面对的是更复杂的网页文本，因此词表中会包含更多新闻/论坛/代码/URL/数字/乱码相关 token。两者都是 byte-level BPE，所以都能覆盖任意 Unicode 文本；区别在于压缩效率和词表内容会强烈依赖训练语料分布。
 
 ---
 
@@ -104,19 +126,34 @@ def decode_utf8_bytes_to_str_wrong(bytestring: bytes):
 
 **(a)** 分别从 TinyStories 和 OpenWebText 各采样 10 篇文档，用对应 tokenizer 编码。各自的压缩比（bytes/token）是多少？
 
-> **回答**：
+> **回答**：使用本地验证集各取 10 篇非空文档估算：
+>
+> | tokenizer / sample | bytes | tokens | bytes/token |
+> |---|---:|---:|---:|
+> | TinyStories tokenizer on TinyStories sample | `10,778` | `2,687` | `4.01` |
+> | OpenWebText tokenizer on OWT sample | `50,460` | `11,201` | `4.50` |
+>
+> OWT 的 bytes/token 略高，说明它在网页文本上学到了一些较长 token；TinyStories 文本更简单，但 tokenizer 词表也更小。
 
 **(b)** 如果用 TinyStories tokenizer 对 OpenWebText 样本进行编码，会发生什么？压缩比如何变化？
 
-> **回答**：
+> **回答**：用 TinyStories tokenizer 编码相同 OWT 样本时，`50,460` bytes 被编码成 `14,821` tokens，bytes/token 下降到 `3.40`。也就是说 token 数明显增加，压缩率变差。原因是 TinyStories tokenizer 的词表主要覆盖儿童故事常见表达，对 OWT 中的网页噪声、专有名词、数字、URL、论坛格式和复杂词汇不够匹配。
 
 **(c)** 估算 tokenizer 的吞吐量（bytes/second）。处理完整 Pile 数据集（825GB）需要多长时间？
 
-> **回答**：
+> **回答**：使用优化后的 tokenizer 在 TinyStories train 前 `1MB` 文本上测试，吞吐量约为 `10.0 MB/s`。按这个速度粗略估算，处理 `825GB` 文本需要：
+>
+> $$
+> \frac{825 \times 10^9\text{ bytes}}{1.0\times10^7\text{ bytes/s}}
+> \approx 8.25\times10^4\text{ s}
+> \approx 22.9\text{ hours}.
+> $$
+>
+> 这是单机、本地 Python 实现上的粗略估计；真实吞吐会受到磁盘 IO、文本分布、special token 频率、并行化和缓存命中率影响。
 
 **(d)** 用训练好的 tokenizer 分别编码 TinyStories 和 OpenWebText 的训练集和验证集，保存为 NumPy `uint16` 数组。为什么 `uint16` 是合适的选择？
 
-> **回答**：
+> **回答**：`uint16` 可以表示 `0` 到 `65535`。TinyStories tokenizer 的 vocab size 是 `10000`，OWT tokenizer 的 vocab size 是 `32000`，都小于 `65536`，因此每个 token ID 都能放进 `uint16`。相比 `int32` 或 `int64`，`uint16` 显著减少磁盘空间和内存带宽；相比 `uint8`，它又有足够范围容纳 10K/32K 词表。
 
 ---
 
@@ -631,11 +668,27 @@ BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
 
 去除 Transformer 中所有 RMSNorm 后重新训练：
 
-> **原始最优学习率下的结果**（附学习曲线）：
+> **状态**：待实验。本 repo 当前完成到 TinyStories baseline、learning-rate sweep、batch-size sweep 和 generation；该 ablation 尚未实际运行。
 >
-> **降低学习率后是否能稳定训练**（附学习曲线）：
+> **实验设置模板**：
 >
-> **总结 RMSNorm 的影响**：
+> | 字段 | 待填内容 |
+> |---|---|
+> | baseline run | `runs/tinystories_m3_final_lr_3e-3/metrics.csv` |
+> | ablation run | `runs/<no_rmsnorm_run_name>/metrics.csv` |
+> | model change | remove all RMSNorm layers |
+> | dataset | TinyStories |
+> | batch size / context length | `32 / 256` |
+> | learning rate | first try `3e-3`; if unstable, try `1e-3` or lower |
+> | final train loss | TODO |
+> | final validation loss | TODO |
+> | stability observation | TODO |
+>
+> **原始最优学习率下的结果**：TODO，填入 loss-vs-step 和 loss-vs-wall-clock 曲线。
+>
+> **降低学习率后是否能稳定训练**：TODO，如果 `3e-3` 发散或震荡，降低学习率后重跑并记录是否恢复稳定。
+>
+> **总结 RMSNorm 的影响**：RMSNorm 通常有助于稳定激活尺度和梯度流。去掉 RMSNorm 后，预期训练会更容易不稳定，或者需要更小学习率才能正常下降。
 
 ---
 
@@ -643,7 +696,20 @@ BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
 
 将 Pre-norm 改为 Post-norm 后重新训练：
 
-> **学习曲线对比**：
+> **状态**：待实验。
+>
+> **实验设置模板**：
+>
+> | 字段 | 待填内容 |
+> |---|---|
+> | baseline | Pre-norm TransformerBlock |
+> | ablation | Post-norm TransformerBlock |
+> | code change | move RMSNorm after each residual addition |
+> | run path | `runs/<post_norm_run_name>/metrics.csv` |
+> | final validation loss | TODO |
+> | stability observation | TODO |
+>
+> **学习曲线对比**：TODO，比较 baseline 与 post-norm 的 train/val loss。Post-norm 在较深 Transformer 中常比 pre-norm 更难优化，因为梯度需要穿过更多残差后的归一化结构；本作业的小模型可能不会完全崩，但预期稳定性和最终 loss 会变差。
 
 ---
 
@@ -651,7 +717,19 @@ BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
 
 去除 RoPE 位置编码（NoPE），对比 RoPE 和 NoPE 的性能：
 
-> **学习曲线对比**：
+> **状态**：待实验。
+>
+> **实验设置模板**：
+>
+> | 字段 | 待填内容 |
+> |---|---|
+> | baseline | causal self-attention with RoPE |
+> | ablation | causal self-attention without RoPE |
+> | run path | `runs/<nope_run_name>/metrics.csv` |
+> | final validation loss | TODO |
+> | generated text quality | TODO |
+>
+> **学习曲线对比**：TODO。NoPE 去掉显式位置信息后，模型仍能利用因果 mask 和上下文内容学习一部分局部统计，但区分 token 的绝对/相对位置会更困难；预期 validation loss 和长程一致性会差于 RoPE baseline。
 
 ---
 
@@ -659,9 +737,21 @@ BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
 
 对比 SwiGLU FFN 和 SiLU FFN（$d_{ff} = 4 \times d_{model}$，参数量对齐）：
 
-> **学习曲线对比**：
+> **状态**：待实验。
 >
-> **讨论**：
+> **实验设置模板**：
+>
+> | 字段 | 待填内容 |
+> |---|---|
+> | baseline | SwiGLU FFN with three matrices |
+> | ablation | SiLU FFN with two matrices, $d_{ff}=4d_{model}$ |
+> | run path | `runs/<silu_ffn_run_name>/metrics.csv` |
+> | final validation loss | TODO |
+> | parameter count comparison | TODO |
+>
+> **学习曲线对比**：TODO。
+>
+> **讨论**：SwiGLU 使用门控结构 $\text{SiLU}(W_1x)\odot W_3x$，表达能力通常强于普通两层 SiLU FFN。为了让参数量接近，普通 SiLU FFN 使用更大的 hidden dimension $4d_{model}$。实验应比较在相近参数预算下，门控结构是否带来更低 validation loss。
 
 ---
 
@@ -669,11 +759,25 @@ BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
 
 在 OpenWebText 上训练，与 TinyStories 对比：
 
-> **学习曲线**：
+> **状态**：待实验。当前仓库已有 OWT tokenizer 和训练入口，但还没有完成 OWT LM 训练 run。
 >
-> **与 TinyStories 的 loss 差异及解读**：
+> **实验设置模板**：
 >
-> **生成文本样例及流畅度分析**：
+> | 字段 | 待填内容 |
+> |---|---|
+> | tokenizer | `cs336_basics/trained_tokenizers/owt_vocab.json`, `owt_merges.json` |
+> | train tokens | TODO |
+> | validation tokens | TODO |
+> | model config | same as TinyStories baseline unless changed |
+> | run path | `runs/<owt_run_name>/metrics.csv` |
+> | final validation loss | TODO |
+> | generated text prompt | TODO |
+>
+> **学习曲线**：TODO，记录 train/validation loss vs step 和 vs wall-clock time。
+>
+> **与 TinyStories 的 loss 差异及解读**：OWT 是更复杂、更长尾、更噪声的 web text；同样模型和 compute budget 下，validation loss 通常会高于 TinyStories。TinyStories 的低 loss 不代表模型具备通用语言能力，只说明它很好地拟合了简单儿童故事分布。
+>
+> **生成文本样例及流畅度分析**：TODO。预期 OWT 生成会比 TinyStories 更不稳定，因为数据分布更复杂，而且相同训练预算不足以学到足够广泛的网页语言模式。
 
 ---
 
@@ -681,11 +785,25 @@ BEST_LR=3e-3 ./scripts/run_tinystories_7_2.sh final
 
 在 OpenWebText 上训练，45 分钟内（B200）最小化验证 loss，目标超过 5.0 baseline。
 
-> **最终验证 loss**：
+> **状态**：待实验 / optional。该题依赖更完整的 OWT 训练和调参预算，当前 M3/MPS 本地低资源实验尚未覆盖。
 >
-> **学习曲线**（x 轴为 wall-clock 时间，≤45 分钟）：
+> **实验记录模板**：
 >
-> **做了哪些改进**：
+> | 字段 | 待填内容 |
+> |---|---|
+> | hardware | TODO |
+> | wall-clock budget | `<=45 min` |
+> | model config | TODO |
+> | optimizer config | TODO |
+> | tokenizer | TODO |
+> | final validation loss | TODO |
+> | best checkpoint | TODO |
+>
+> **最终验证 loss**：TODO。
+>
+> **学习曲线**（x 轴为 wall-clock 时间，≤45 分钟）：TODO。
+>
+> **做了哪些改进**：TODO。可以记录 tokenizer choice、batch size、learning rate、warmup、weight decay、model depth/width、context length、compile/backend、gradient clipping 等改动。
 
 ---
 
